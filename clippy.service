@@ -1,42 +1,83 @@
-# clippy.service - tells systemd how to run Clippy. Fill in every TODO (Part 2 of the lab).
+# clippy.service - tells systemd how to run Clippy, the URL shortener.
+#
+# Why this file exists (postmortem "Three hours of dead short links"):
+#   AI-1  start Clippy at boot, as an unprivileged user   -> User=, WantedBy=
+#   AI-2  restart Clippy after a crash, by itself          -> Restart=, RestartSec=
+#   AI-3  logs live where the server keeps logs            -> systemd sends stdout/stderr to the journal
+#                                                             (read them with: journalctl -u clippy)
+#   AI-4  a bug in Clippy must not become a bug in the server -> hardening block below
 #
 # Rules of this file format:
 #   - one setting per line: Name=value   (no spaces around the =)
 #   - a comment must be on its OWN line, starting with #. Never put a comment after a value.
-#   - when you replace a TODO, delete the "# TODO" line and write the real setting instead.
 #
 # To apply it after every change (from the lab folder):
 #   sudo cp clippy.service /etc/systemd/system/clippy.service
 #   sudo systemctl daemon-reload
 #   sudo systemctl restart clippy
 
+# ---------------------------------------------------------------------------
+# [Unit]: what this service is and when to start it
+# ---------------------------------------------------------------------------
 [Unit]
+# Human-readable name, shown by systemctl status and in the journal.
 Description=Clippy URL shortener
+# Start only after the network is up: Clippy listens on port 8000.
 After=network.target
 
+# ---------------------------------------------------------------------------
+# [Service]: how to run it
+# ---------------------------------------------------------------------------
 [Service]
+# AI-1: run as the unprivileged system user clippy, never as root.
 User=clippy
+# Folder the app runs from, so Python can find the module api.main.
 WorkingDirectory=/opt/clippy
+# Load APP_VERSION from its own file, so the version can change without editing this unit.
 EnvironmentFile=/etc/clippy/clippy.env
+# The command that starts Clippy. systemd does not use your PATH, so the path must be absolute.
 ExecStart=/opt/clippy/venv/bin/uvicorn api.main:app --host 0.0.0.0 --port 8000
+# AI-2: always bring Clippy back, after a crash (kill -9) and also after a clean stop (SIGTERM).
+# on-failure would not restart it after a clean exit (Part 4.2). systemctl stop still stops it.
 Restart=always
+# Wait 2 seconds before restarting, so a broken app does not restart in a tight loop.
 RestartSec=2
-# Part 5 (hardening): add your lock-down settings here, one per line.
+
+# --- Part 5 (AI-4): hardening. Exposure score: 9.2 UNSAFE before, 3.3 OK after. ---
+# The app can never gain more rights than it starts with (no setuid, no sudo).
 NoNewPrivileges=yes
+# The app gets its own private, empty /tmp, invisible to other processes.
 PrivateTmp=yes
+# The whole filesystem is read-only for the app (Clippy keeps everything in memory).
 ProtectSystem=strict
+# The app cannot see anyone's home folder.
 ProtectHome=yes
+# No access to disks or other hardware devices.
 PrivateDevices=yes
+# Only normal network sockets (IPv4, IPv6) and local Unix sockets are allowed.
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# The app cannot change kernel settings under /proc/sys.
 ProtectKernelTunables=yes
+# The app cannot load kernel modules.
 ProtectKernelModules=yes
+# The app cannot change the control groups (resource limits) systemd uses.
 ProtectControlGroups=yes
+# The app cannot create setuid or setgid files.
 RestrictSUIDSGID=yes
+# The app cannot create namespaces (containers inside the app).
 RestrictNamespaces=yes
+# The app cannot switch to old or unusual execution modes.
 LockPersonality=yes
+# The app cannot grab real-time CPU priority and starve the rest of the server.
 RestrictRealtime=yes
+# Empty value = no root capabilities at all ("superpowers" like changing file owners).
 CapabilityBoundingSet=
+# Only system calls of this CPU's own architecture are allowed.
 SystemCallArchitectures=native
 
+# ---------------------------------------------------------------------------
+# [Install]: what "systemctl enable" does
+# ---------------------------------------------------------------------------
 [Install]
+# AI-1: start at boot, in the normal multi-user mode (enable creates the symlink for this).
 WantedBy=multi-user.target
